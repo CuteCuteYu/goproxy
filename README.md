@@ -288,19 +288,193 @@ log_level = INFO
 
 ```
 goproxy/
-├── main.go          # 主程序文件
-├── config.ini       # 配置文件
-├── README.md        # 说明文档
-└── go.mod           # Go 模块文件
+├── main.go              # 主程序入口（57 行）
+├── config.ini           # 配置文件
+├── go.mod               # Go 模块定义
+├── README.md            # 项目文档
+├── logger/              # 日志模块
+│   └── logger.go       # 日志记录器实现（60 行）
+├── config/              # 配置模块
+│   └── config.go       # 配置加载和验证（56 行）
+└── proxy/               # 代理模块
+    └── proxy.go        # HTTP/TCP 代理实现（166 行）
 ```
 
-### 核心组件
+### 🧩 模块说明
 
-- **Logger** - 带级别的日志系统
-- **Config** - 配置管理和验证
-- **runHTTPProxy** - HTTP 代理服务器
-- **runTCPProxy** - TCP 代理服务器
-- **handleTCPConnection** - TCP 连接处理
+#### 1. **logger 模块** (`logger/logger.go`)
+
+**职责：** 提供带级别的日志记录功能
+
+**导出类型和函数：**
+- `LogLevel` - 日志级别类型（DEBUG, INFO, WARN, ERROR）
+- `Logger` - 日志记录器结构体
+- `New(level string) *Logger` - 创建新的日志记录器
+- `Debug(format, ...interface{})` - 调试日志
+- `Info(format, ...interface{})` - 信息日志
+- `Warn(format, ...interface{})` - 警告日志
+- `Error(format, ...interface{})` - 错误日志
+- `Fatal(format, ...interface{})` - 致命错误日志
+
+**使用示例：**
+```go
+import "goproxy/logger"
+
+log := logger.New("INFO")
+log.Info("服务器启动成功")
+log.Error("连接失败: %v", err)
+```
+
+#### 2. **config 模块** (`config/config.go`)
+
+**职责：** 配置文件的加载、解析和验证
+
+**导出类型和函数：**
+- `Config` - 配置结构体（包含 LogLevel, Port, Target, Protocol, MaxConnections）
+- `Load(cfgFile string, log *logger.Logger) (*Config, error)` - 加载配置文件
+- `Validate(log *logger.Logger) error` - 验证配置
+
+**使用示例：**
+```go
+import "goproxy/config"
+
+cfg, err := config.Load("config.ini", logger)
+if err != nil {
+    log.Fatalf("配置加载失败: %v", err)
+}
+```
+
+#### 3. **proxy 模块** (`proxy/proxy.go`)
+
+**职责：** HTTP 和 TCP 代理服务器的实现
+
+**导出函数：**
+- `RunHTTP(ctx, target, port, log)` - 运行 HTTP 代理服务器
+- `RunTCP(ctx, target, port, connSem, log)` - 运行 TCP 代理服务器
+
+**使用示例：**
+```go
+import "goproxy/proxy"
+
+// HTTP 代理
+proxy.RunHTTP(ctx, cfg.Target, cfg.Port, logger)
+
+// TCP 代理
+connSem := make(chan struct{}, cfg.MaxConnections)
+proxy.RunTCP(ctx, cfg.Target, cfg.Port, connSem, logger)
+```
+
+#### 4. **main 模块** (`main.go`)
+
+**职责：** 程序入口，协调各个模块
+
+**主要流程：**
+1. 创建临时日志记录器
+2. 加载配置文件
+3. 创建最终的日志记录器
+4. 创建连接数限制信号量
+5. 设置信号处理器（优雅关闭）
+6. 启动代理服务器
+
+### 🔄 模块依赖关系
+
+```
+main.go
+  ├─→ config ──→ logger
+  ├─→ logger
+  └─→ proxy ──→ logger
+```
+
+**依赖说明：**
+- `main` 依赖所有模块
+- `config` 依赖 `logger`（用于配置验证时的日志输出）
+- `proxy` 依赖 `logger`（用于代理运行时的日志记录）
+- `logger` 是基础模块，不依赖其他模块
+
+### 📊 代码重构对比
+
+**重构前（单文件）：**
+- 文件数量：1 个（main.go）
+- 代码行数：329 行
+- 所有代码混在一个文件中
+
+**重构后（模块化）：**
+- 文件数量：4 个（main.go + 3 个模块）
+- 代码行数：339 行（main.go: 57 行，logger.go: 60 行，config.go: 56 行，proxy.go: 166 行）
+- 职责分离，每个模块功能单一
+
+**模块化优势：**
+- ✅ 易于测试（可单独测试每个模块）
+- ✅ 易于维护（修改某个模块不影响其他模块）
+- ✅ 代码复用（模块可在其他项目中使用）
+- ✅ 团队协作（不同人员可并行开发不同模块）
+
+### 🧪 测试建议
+
+由于代码已模块化，现在可以轻松地为每个模块编写单元测试：
+
+#### logger 模块测试
+```go
+// logger/logger_test.go
+func TestNewLogger(t *testing.T) {
+    log := logger.New("DEBUG")
+    // 测试日志级别设置
+}
+```
+
+#### config 模块测试
+```go
+// config/config_test.go
+func TestLoadConfig(t *testing.T) {
+    // 测试配置加载
+    // 测试配置验证
+}
+```
+
+#### proxy 模块测试
+```go
+// proxy/proxy_test.go
+func TestHandleTCPConnection(t *testing.T) {
+    // 测试 TCP 连接处理
+}
+```
+
+### 📝 扩展建议
+
+基于当前的模块化结构，可以轻松扩展功能：
+
+#### 1. 添加 metrics 模块
+```go
+// metrics/metrics.go
+package metrics
+
+type Metrics struct {
+    Connections   int64
+    BytesSent     int64
+    BytesReceived int64
+}
+
+func (m *Metrics) IncrementConnections()
+func (m *Metrics) AddBytesSent(n int64)
+```
+
+#### 2. 添加 auth 模块
+```go
+// auth/auth.go
+package auth
+
+type Authenticator interface {
+    Authenticate(username, password string) bool
+}
+```
+
+#### 3. 添加 health 模块
+```go
+// health/health.go
+package health
+
+func Check(target string) error
+```
 
 ### 代码优化记录
 
@@ -320,6 +494,35 @@ goproxy/
 - ✅ 无连接数限制 → 信号量机制限制连接
 - ✅ 简单日志系统 → 四级日志系统
 - ✅ 代码结构混乱 → 模块化重构
+
+### 🎯 模块化重构总结
+
+**重构带来的好处：**
+
+1. **可维护性提升** ⬆️
+   - 每个模块职责单一
+   - 代码组织清晰
+   - 易于定位和修复问题
+
+2. **可测试性提升** ⬆️
+   - 可独立测试每个模块
+   - 便于编写单元测试
+   - 提高代码质量
+
+3. **可扩展性提升** ⬆️
+   - 新增功能不影响现有代码
+   - 可轻松添加新模块
+   - 支持插件化架构
+
+4. **团队协作提升** ⬆️
+   - 不同人员可并行开发
+   - 减少代码冲突
+   - 提高开发效率
+
+5. **编译选项不变** ✅
+   - 保持原有的编译命令
+   - 不影响部署流程
+   - 无缝迁移到模块化架构
 
 ## 📄 许可证
 
