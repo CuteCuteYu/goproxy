@@ -16,7 +16,7 @@
 
 ```bash
 # 克隆仓库
-git clone <repository-url>
+git clone https://gitee.com/cutecuteyu/goproxy
 cd goproxy
 
 # 初始化 Go 模块
